@@ -206,6 +206,28 @@ func TestRPC_EmptyResult_WithoutDefault_Errors(t *testing.T) {
 	}
 }
 
+// Clusters without direct egress set the proxy variables on the controller, and
+// go-plugin passes them on to the plugin process. The host does not resolve, so
+// the measurement can only succeed through the proxy.
+func TestRPC_UsesProxyFromEnvironment(t *testing.T) {
+	proxy := stubInstana(t, 1.2)
+	defer proxy.Close()
+	for _, name := range []string{"HTTP_PROXY", "http_proxy"} {
+		t.Setenv(name, proxy.URL)
+	}
+	for _, name := range []string{"NO_PROXY", "no_proxy"} {
+		t.Setenv(name, "")
+	}
+
+	p, kill := dispense(t)
+	defer kill()
+
+	m := p.Run(&v1alpha1.AnalysisRun{}, canaryMetric(t, "http://instana.invalid", "result <= 5.0"))
+	if m.Phase != v1alpha1.AnalysisPhaseSuccessful {
+		t.Fatalf("phase = %s (value=%q msg=%q), want Successful", m.Phase, m.Value, m.Message)
+	}
+}
+
 func TestRPC_InstanaUnreachable_Errors(t *testing.T) {
 	p, kill := dispense(t)
 	defer kill()

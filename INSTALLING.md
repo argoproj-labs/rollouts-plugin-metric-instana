@@ -184,6 +184,10 @@ kubectl -n argo-rollouts get deploy argo-rollouts \
 # expect an entry named INSTANA_API_TOKEN with a valueFrom.secretKeyRef
 ```
 
+If the cluster reaches Instana through a proxy, set `HTTPS_PROXY` on the same
+container, and `NO_PROXY` for the Kubernetes API server and in-cluster
+addresses. The controller process reads these variables too.
+
 ---
 
 ## Step 4 — Restart the controller and confirm the plugin loaded

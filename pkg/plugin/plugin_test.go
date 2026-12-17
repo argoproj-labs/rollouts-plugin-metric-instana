@@ -3,9 +3,12 @@ package plugin
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/argoproj/argo-rollouts/pkg/apis/rollouts/v1alpha1"
 	log "github.com/sirupsen/logrus"
@@ -122,6 +125,43 @@ func TestRun_MissingTokenErrors(t *testing.T) {
 
 	if m.Phase != v1alpha1.AnalysisPhaseError {
 		t.Fatalf("expected Error phase when token missing, got %s", m.Phase)
+	}
+}
+
+// Every measurement builds its own client, so a connection kept open for reuse
+// is never used again and stays in the plugin process until Instana drops it.
+func TestRun_ClosesConnection(t *testing.T) {
+	t.Setenv(defaultAPITokenEnv, "test-token")
+	var opened, open atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(emptyCallGroups))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			opened.Add(1)
+			open.Add(1)
+		case http.StateClosed:
+			open.Add(-1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	p := &RpcPlugin{LogCtx: log.WithField("test", t.Name())}
+	metric := newMetric(t, srv.URL, "default(result, 0) <= 5.0")
+	for i := 0; i < 5; i++ {
+		if m := p.Run(&v1alpha1.AnalysisRun{}, metric); m.Phase != v1alpha1.AnalysisPhaseSuccessful {
+			t.Fatalf("expected Successful, got %s (msg=%q)", m.Phase, m.Message)
+		}
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for open.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := open.Load(); got != 0 {
+		t.Errorf("%d of %d connections still open after the measurements finished", got, opened.Load())
 	}
 }
 

@@ -38,7 +38,11 @@ func newInstanaClient(cfg *Config) (*instanaClient, error) {
 		return nil, fmt.Errorf("Instana API token not set; expected it in env var %q", cfg.APITokenEnv)
 	}
 
-	transport := &http.Transport{}
+	// Start from the default transport so HTTPS_PROXY, HTTP_PROXY and NO_PROXY
+	// on the controller apply. The client lives for one measurement, so there is
+	// no later request that could reuse the connection.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
 	if cfg.Insecure {
 		// InsecureSkipVerify is intentional: this path is only reached when the
 		// operator explicitly sets insecure:true in the AnalysisTemplate, which
